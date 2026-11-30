@@ -1328,9 +1328,10 @@ class App:
             inline_quests_open = manual and self.manual_search.quests_open and not minimized
             if manual:
                 self.manual_search.show_close_card(self.manual_index is not None)
-                if inline_quests_open:
+                if inline_quests_open and self.manual_search.resize_start is None:
                     self.inline_quests.refresh()
-                self.manual_search.show(client, dpi)
+                if self.manual_search.resize_start is None:
+                    self.manual_search.show(client, dpi)
             else:
                 self.manual_search.hide()
             anchor = self.manual_search.bounds
@@ -1340,7 +1341,7 @@ class App:
             else:
                 self.in_game_quest.show(client, dpi)
                 if manual or self.last_combat is not None:
-                    if not resizing:
+                    if not resizing and self.manual_search.resize_start is None:
                         self.show_overlay(client, dpi, manual=manual, anchor=anchor)
                 else:
                     self.overlay.hide()

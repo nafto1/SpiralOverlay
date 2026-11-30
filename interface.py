@@ -1339,6 +1339,9 @@ class InGameSearch:
                         and all(type(part) in (int, float) and 0 < part <= 1 for part in value)):
                     self.sizes[key] = tuple(value)
         self.resize_start = None
+        self.resize_selection = None
+        self.resize_job = None
+        self.resize_outline = None
         self.minimized = False
         self.badge_press = None
         self.badge_dragged = False
@@ -1596,27 +1599,80 @@ class InGameSearch:
     def start_resize(self, event):
         if self.bounds is not None and self.context is not None and not self.minimized:
             left, top, right, bottom = self.bounds
-            self.resize_start = event.x_root, event.y_root, right - left, bottom - top
+            self.resize_start = event.x_root, event.y_root, left, top, right - left, bottom - top
+            self.resize_selection = None
+            self.resize_button = 2 if USER32.GetSystemMetrics(23) else 1
+            self.resize_job = self.window.after(25, self.poll_resize)
 
     def drag_resize(self, event):
         if self.resize_start is None or self.context is None:
             return
-        start_x, start_y, width, height = self.resize_start
+        start_x, start_y, left, top, width, height = self.resize_start
         client, dpi = self.context
         client_width, client_height = client[2] - client[0], client[3] - client[1]
         margin = round(12 * dpi / 96)
-        width = max(round(280 * dpi / 96), min(client_width - 2 * margin, width + event.x_root - start_x))
+        width = max(round(280 * dpi / 96), min(client[2] - left - margin, width + event.x_root - start_x))
         min_height = round(250 * dpi / 96) if self.quests_open else self.height
-        height = max(min_height, min(client_height - 2 * margin, height + event.y_root - start_y))
-        self.sizes["quests" if self.quests_open else "search"] = width / client_width, height / client_height
-        self.show(client, dpi)
+        height = max(min_height, min(client[3] - top - margin, height + event.y_root - start_y))
+        selection = width / client_width, height / client_height
+        if self.resize_selection == selection:
+            return
+        self.resize_selection = selection
+        if self.resize_outline is None:
+            transparent = "#010203"
+            window = tk.Toplevel(self.window.master, bg=transparent)
+            window.withdraw()
+            window.overrideredirect(True)
+            window.attributes("-transparentcolor", transparent)
+            canvas = tk.Canvas(window, bg=transparent, bd=0, highlightthickness=0)
+            canvas.pack(fill="both", expand=True)
+            line = canvas.create_rectangle(1, 1, width - 2, height - 2, outline=skin.accent, width=2)
+            window.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
+            window.update_idletasks()
+            self.resize_outline = window, canvas, line, overlay_handle(window)
+        window, canvas, line, handle = self.resize_outline
+        canvas.coords(line, 1, 1, width - 2, height - 2)
+        place_overlay(handle, left, top, width, height)
+
+    def poll_resize(self):
+        self.resize_job = None
+        if self.resize_start is None:
+            return
+        x, y = self.resize_grip.winfo_pointerxy()
+        event = type("Pointer", (), {"x_root": x, "y_root": y})()
+        if not USER32.GetAsyncKeyState(self.resize_button) & 0x8000:
+            self.finish_resize(event)
+            return
+        self.drag_resize(event)
+        self.resize_job = self.window.after(25, self.poll_resize)
 
     def finish_resize(self, event):
         if self.resize_start is not None:
-            self.drag_resize(event)
-            self.resize_start = None
-            if self.on_resize is not None:
-                self.on_resize()
+            start_x, start_y, left, top, _, _ = self.resize_start
+            if (event.x_root, event.y_root) != (start_x, start_y):
+                self.drag_resize(event)
+            selection = self.resize_selection
+            self.stop_resize()
+            if selection is not None and self.context is not None:
+                client, dpi = self.context
+                self.sizes["quests" if self.quests_open else "search"] = selection
+                width, height = self.panel_size(client, dpi / 96, round(12 * dpi / 96))
+                self.placement.relative = ((left - client[0]) / max(1, client[2] - width - client[0]),
+                                           (top - client[1]) / max(1, client[3] - height - client[1]))
+                self.placement.relative = tuple(max(0, min(1, value)) for value in self.placement.relative)
+                self.show(client, dpi)
+                if self.on_resize is not None:
+                    self.on_resize()
+
+    def stop_resize(self):
+        self.resize_start = None
+        self.resize_selection = None
+        if self.resize_job is not None:
+            self.window.after_cancel(self.resize_job)
+            self.resize_job = None
+        if self.resize_outline is not None:
+            self.resize_outline[0].destroy()
+            self.resize_outline = None
 
     def show(self, client, dpi):
         self.context = client, dpi
@@ -1647,8 +1703,8 @@ class InGameSearch:
             place_overlay(self.hwnd, x, y, width, height)
 
     def hide(self):
+        self.stop_resize()
         self.context = None
-        self.resize_start = None
         self.badge_press = None
         self.placement.hide()
         if self.bounds is not None:

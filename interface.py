@@ -1322,13 +1322,23 @@ class OverlaySettings(ttk.Frame):
 
 
 class InGameSearch:
-    def __init__(self, root, on_query, on_select, on_return, on_close_card, on_hide, on_quests):
+    def __init__(self, root, on_query, on_select, on_return, on_close_card, on_hide, on_quests,
+                 on_resize=None, saved_sizes=None):
         self.window = tk.Toplevel(root, bg=skin.panel)
         self.window.withdraw()
         self.window.overrideredirect(True)
         self.window.attributes("-alpha", .99)
         self.placement = OverlayPlacement(self.move)
         self.context = None
+        self.on_resize = on_resize
+        self.sizes = {}
+        if isinstance(saved_sizes, dict):
+            for key in ("search", "quests"):
+                value = saved_sizes.get(key)
+                if (isinstance(value, (tuple, list)) and len(value) == 2
+                        and all(type(part) in (int, float) and 0 < part <= 1 for part in value)):
+                    self.sizes[key] = tuple(value)
+        self.resize_start = None
         self.minimized = False
         self.badge_press = None
         self.badge_dragged = False
@@ -1337,6 +1347,12 @@ class InGameSearch:
         self.border.pack(fill="both", expand=True)
         self.frame = ttk.Frame(self.border, style="Panel.TFrame", padding=(12, 9, 12, 11))
         self.frame.pack(fill="both", expand=True)
+        self.resize_grip = tk.Label(self.border, text="◢", bg=skin.panel, fg=skin.accent,
+                                    cursor="size_nw_se", font=(skin.font, 12), bd=0)
+        self.resize_grip.place(relx=1, rely=1, x=-3, y=-3, anchor="se")
+        self.resize_grip.bind("<ButtonPress-1>", self.start_resize)
+        self.resize_grip.bind("<B1-Motion>", self.drag_resize)
+        self.resize_grip.bind("<ButtonRelease-1>", self.finish_resize)
         self.badge = add_logo(self.border)
         self.badge.pack_forget()
         self.badge.configure(cursor="hand2", takefocus=True)
@@ -1424,11 +1440,14 @@ class InGameSearch:
             return
         self.minimized = minimized
         if minimized:
+            self.resize_grip.place_forget()
             self.frame.pack_forget()
             self.badge.pack(expand=True)
         else:
             self.badge.pack_forget()
             self.frame.pack(fill="both", expand=True)
+            self.resize_grip.place(relx=1, rely=1, x=-3, y=-3, anchor="se")
+            self.resize_grip.lift()
             self.dirty = True
         if self.context is not None:
             self.show(*self.context)
@@ -1541,7 +1560,10 @@ class InGameSearch:
                 self.title_bar.pack(fill="x", before=before)
             self.dirty = True
         preferred_width = (462 if skin.key == "graphite" else 565) if self.quests_open else 430
-        width = min(round(preferred_width * scale), right - left - 2 * margin)
+        key = "quests" if self.quests_open else "search"
+        size = self.sizes.get(key)
+        preferred_width = round(size[0] * (right - left)) if size else round(preferred_width * scale)
+        width = min(max(round(280 * scale), preferred_width), right - left - 2 * margin)
         compact = width < round(390 * scale)
         return_label = "Game" if compact else "Back to game"
         if self.return_button.cget("text") != return_label:
@@ -1562,8 +1584,39 @@ class InGameSearch:
             self.height = self.border.winfo_reqheight()
             self.dirty = False
         desired_height = round((425 if skin.key == "graphite" else 565) * scale) if self.quests_open else self.height
+        if size:
+            desired_height = round(size[1] * (bottom - top))
+            if not self.quests_open:
+                desired_height = max(self.height, desired_height)
+            else:
+                desired_height = max(round(250 * scale), desired_height)
         height = max(50, min(desired_height, bottom - top - 2 * margin))
         return width, height
+
+    def start_resize(self, event):
+        if self.bounds is not None and self.context is not None and not self.minimized:
+            left, top, right, bottom = self.bounds
+            self.resize_start = event.x_root, event.y_root, right - left, bottom - top
+
+    def drag_resize(self, event):
+        if self.resize_start is None or self.context is None:
+            return
+        start_x, start_y, width, height = self.resize_start
+        client, dpi = self.context
+        client_width, client_height = client[2] - client[0], client[3] - client[1]
+        margin = round(12 * dpi / 96)
+        width = max(round(280 * dpi / 96), min(client_width - 2 * margin, width + event.x_root - start_x))
+        min_height = round(250 * dpi / 96) if self.quests_open else self.height
+        height = max(min_height, min(client_height - 2 * margin, height + event.y_root - start_y))
+        self.sizes["quests" if self.quests_open else "search"] = width / client_width, height / client_height
+        self.show(client, dpi)
+
+    def finish_resize(self, event):
+        if self.resize_start is not None:
+            self.drag_resize(event)
+            self.resize_start = None
+            if self.on_resize is not None:
+                self.on_resize()
 
     def show(self, client, dpi):
         self.context = client, dpi
@@ -1595,6 +1648,7 @@ class InGameSearch:
 
     def hide(self):
         self.context = None
+        self.resize_start = None
         self.badge_press = None
         self.placement.hide()
         if self.bounds is not None:

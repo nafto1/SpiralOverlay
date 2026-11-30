@@ -183,6 +183,7 @@ class App:
         self.manual_search = InGameSearch(
             self.root, self.manual_query_changed, self.choose_manual_creature, self.leave_manual_search,
             self.close_manual_creature, lambda: self.set_overlay_enabled(False), self.open_quests_from_search,
+            self.schedule_overlay_save, self.config.get("manual_panel_sizes"),
         )
         self.build_ui(start_tab, quest_data)
         self.panel_positions = {
@@ -584,6 +585,7 @@ class App:
         self.config["automatic"] = self.automatic.get()
         self.config["appearance"] = skin.key
         self.config["overlay_preferences"] = asdict(self.overlay_settings.preferences())
+        self.config["manual_panel_sizes"] = self.manual_search.sizes
         self.config["overlay_positions"] = {name: placement.relative for name, placement in self.panel_positions.items()
                                             if placement.relative is not None}
         try:

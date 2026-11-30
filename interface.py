@@ -1341,7 +1341,7 @@ class InGameSearch:
         self.resize_start = None
         self.resize_selection = None
         self.resize_job = None
-        self.resize_outline = None
+        self.resize_render_job = None
         self.minimized = False
         self.badge_press = None
         self.badge_dragged = False
@@ -1618,21 +1618,21 @@ class InGameSearch:
         if self.resize_selection == selection:
             return
         self.resize_selection = selection
-        if self.resize_outline is None:
-            transparent = "#010203"
-            window = tk.Toplevel(self.window.master, bg=transparent)
-            window.withdraw()
-            window.overrideredirect(True)
-            window.attributes("-transparentcolor", transparent)
-            canvas = tk.Canvas(window, bg=transparent, bd=0, highlightthickness=0)
-            canvas.pack(fill="both", expand=True)
-            line = canvas.create_rectangle(1, 1, width - 2, height - 2, outline=skin.accent, width=2)
-            window.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
-            window.update_idletasks()
-            self.resize_outline = window, canvas, line, overlay_handle(window)
-        window, canvas, line, handle = self.resize_outline
-        canvas.coords(line, 1, 1, width - 2, height - 2)
-        place_overlay(handle, left, top, width, height)
+        if self.resize_render_job is None:
+            self.resize_render_job = self.window.after(33, self.render_resize)
+
+    def render_resize(self):
+        self.resize_render_job = None
+        if self.resize_start is None or self.resize_selection is None or self.context is None:
+            return
+        _, _, left, top, _, _ = self.resize_start
+        client, dpi = self.context
+        width = round(self.resize_selection[0] * (client[2] - client[0]))
+        height = round(self.resize_selection[1] * (client[3] - client[1]))
+        self.window.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
+        set_window_corners(self.hwnd, width, height, round(13 * dpi / 96))
+        place_overlay(self.hwnd, left, top, width, height)
+        self.bounds = left, top, left + width, top + height
 
     def poll_resize(self):
         self.resize_job = None
@@ -1652,6 +1652,11 @@ class InGameSearch:
             if (event.x_root, event.y_root) != (start_x, start_y):
                 self.drag_resize(event)
             selection = self.resize_selection
+            if selection is not None:
+                if self.resize_render_job is not None:
+                    self.window.after_cancel(self.resize_render_job)
+                    self.resize_render_job = None
+                self.render_resize()
             self.stop_resize()
             if selection is not None and self.context is not None:
                 client, dpi = self.context
@@ -1670,9 +1675,9 @@ class InGameSearch:
         if self.resize_job is not None:
             self.window.after_cancel(self.resize_job)
             self.resize_job = None
-        if self.resize_outline is not None:
-            self.resize_outline[0].destroy()
-            self.resize_outline = None
+        if self.resize_render_job is not None:
+            self.window.after_cancel(self.resize_render_job)
+            self.resize_render_job = None
 
     def show(self, client, dpi):
         self.context = client, dpi

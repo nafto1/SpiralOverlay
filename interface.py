@@ -1367,20 +1367,25 @@ class InGameSearch:
 
         title = self.title_bar = ttk.Frame(self.frame, style="Panel.TFrame")
         title.pack(fill="x")
-        self.logo = add_logo(title)
+        title.columnconfigure(1, weight=1)
+        self.logo = add_logo(title, size=32)
+        self.logo.pack_forget()
+        self.logo.grid(row=0, column=0, padx=(0, 7))
         self.brand = ttk.Frame(title, style="Panel.TFrame")
-        self.brand.pack(side="left")
-        name = ttk.Label(self.brand, text="Find a creature", style="Brand.TLabel")
-        name.pack(anchor="w")
-        subtitle = ttk.Label(self.brand, text="SpiralOverlay", style="BrandDetail.TLabel")
-        subtitle.pack(anchor="w")
-        self.placement.bind(title, self.logo, self.brand, name, subtitle)
-        ttk.Button(title, text="×", width=2, padding=(6, 4), command=on_hide).pack(side="right", padx=(5, 0))
-        self.minimize_button = self.make_minimize_button(title)
-        self.minimize_button.pack(side="right", padx=(5, 0))
-        self.return_button = ttk.Button(title, text="Back to game", padding=(7, 4), command=on_return,
+        self.brand.grid(row=0, column=1, sticky="ew")
+        self.title_name = ttk.Label(self.brand, style="Brand.TLabel")
+        self.title_name.pack(anchor="w")
+        self.subtitle = ttk.Label(self.brand, text="SpiralOverlay", style="BrandDetail.TLabel")
+        self.placement.bind(title, self.logo, self.brand, self.title_name, self.subtitle)
+        actions = ttk.Frame(title, style="Panel.TFrame")
+        actions.grid(row=0, column=2, padx=(4, 0))
+        self.return_button = ttk.Button(actions, text="Back to game", padding=(7, 4), command=on_return,
                                         style="Link.TButton")
-        self.return_button.pack(side="right")
+        self.return_button.pack(side="left")
+        self.minimize_button = self.make_minimize_button(actions)
+        self.minimize_button.pack(side="left", padx=(4, 0))
+        ttk.Button(actions, text="×", width=2, padding=(6, 4), command=on_hide).pack(side="left", padx=(4, 0))
+        self.header_layout = None
 
         query_bar = self.query_bar = ttk.Frame(self.frame, style="Panel.TFrame")
         query_bar.pack(fill="x", pady=(8, 0))
@@ -1408,11 +1413,9 @@ class InGameSearch:
             self.quest_button.pack(side="left")
         else:
             self.quest_button.pack(side="right")
-        self.compact_minimize = self.make_minimize_button(shortcuts)
         self.quest_host = tk.Frame(self.frame, bg=skin.panel)
         self.quest_host.pack_propagate(False)
         self.quests_open = False
-        self.compact_quests = False
         self.results_frame = ttk.Frame(self.frame, style="Panel.TFrame")
         self.results_caption = ttk.Label(self.results_frame, style="PanelMuted.TLabel")
         self.results_caption.pack(anchor="w", pady=(0, 4))
@@ -1441,6 +1444,7 @@ class InGameSearch:
     def set_minimized(self, minimized):
         if self.minimized == minimized:
             return
+        self.stop_resize()
         self.minimized = minimized
         if minimized:
             self.resize_grip.place_forget()
@@ -1529,6 +1533,7 @@ class InGameSearch:
     def set_quests_open(self, open_now):
         if self.quests_open == open_now:
             return
+        self.stop_resize()
         self.quests_open = open_now
         if self.creatures_button is not None:
             self.creatures_button.configure(style="TButton" if open_now else "Game.TButton")
@@ -1549,33 +1554,30 @@ class InGameSearch:
         if self.context is not None:
             self.show(*self.context)
 
+    def layout_header(self, width, scale):
+        compact = width < round(390 * scale) or self.quests_open and skin.key == "graphite"
+        layout = compact, self.quests_open
+        if layout == self.header_layout:
+            return
+        self.header_layout = layout
+        self.title_name.configure(text="Quests" if self.quests_open else
+                                  ("Creatures" if compact else "Find a creature"))
+        if compact:
+            self.return_button.configure(text="→", width=2, padding=(6, 4))
+            self.subtitle.pack_forget()
+        else:
+            self.return_button.configure(text="Back to game", width=0, padding=(7, 4))
+            self.subtitle.pack(anchor="w")
+        self.dirty = True
+
     def panel_size(self, client, scale, margin):
         left, top, right, bottom = client
-        compact_quests = self.quests_open and (skin.key == "graphite" or bottom - top < round(360 * scale))
-        if compact_quests != self.compact_quests:
-            self.compact_quests = compact_quests
-            if compact_quests:
-                self.title_bar.pack_forget()
-                self.compact_minimize.pack(side="right", padx=(0, 5))
-            else:
-                self.compact_minimize.pack_forget()
-                before = self.shortcuts if self.quests_open or self.creatures_button is not None else self.query_bar
-                self.title_bar.pack(fill="x", before=before)
-            self.dirty = True
         preferred_width = (462 if skin.key == "graphite" else 565) if self.quests_open else 430
         key = "quests" if self.quests_open else "search"
         size = self.sizes.get(key)
         preferred_width = round(size[0] * (right - left)) if size else round(preferred_width * scale)
         width = min(max(round(280 * scale), preferred_width), right - left - 2 * margin)
-        compact = width < round(390 * scale)
-        return_label = "Game" if compact else "Back to game"
-        if self.return_button.cget("text") != return_label:
-            self.return_button.configure(text=return_label)
-            if compact:
-                self.logo.pack_forget()
-            else:
-                self.logo.pack(side="left", padx=(4, 12), before=self.brand)
-            self.dirty = True
+        self.layout_header(width, scale)
         if self.results:
             row_height = self.result_list.row_height
             height = min(len(self.results) * row_height, 3 * row_height, max(row_height, (bottom - top) // 3))
@@ -1629,6 +1631,7 @@ class InGameSearch:
         client, dpi = self.context
         width = round(self.resize_selection[0] * (client[2] - client[0]))
         height = round(self.resize_selection[1] * (client[3] - client[1]))
+        self.layout_header(width, dpi / 96)
         self.window.geometry(f"{width}x{height}+{max(0, left)}+{max(0, top)}")
         set_window_corners(self.hwnd, width, height, round(13 * dpi / 96))
         place_overlay(self.hwnd, left, top, width, height)

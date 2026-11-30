@@ -9,7 +9,7 @@ from catalog import name_key
 from chrome import OverlayPlacement, set_window_corners
 from appearance import PAPER, PAPER_INK, PAPER_MUTED, PAPER_RULE, PAPER_SELECTION, skin
 from interface import (
-    BossList, RoundedPanel, SearchBox, SmoothTextScroll, attach_scrollbar, glyph_photo, rounded,
+    BossList, RoundedPanel, SearchBox, SmoothTextScroll, attach_scrollbar, glyph_photo, overlay_text_size, rounded,
 )
 from quests import BASE, WORLDS, QuestData
 from vision import USER32, overlay_handle, place_overlay
@@ -727,12 +727,14 @@ class InGameQuestBrowser(tk.Frame):
         self.preview_job = None
         self.list_key = None
         self.preview_key = None
+        self.text_font = tkfont.Font(self, family=skin.font, size=12)
+        self.text_size = 12
 
         bar = tk.Frame(self, bg=skin.panel)
         bar.pack(fill="x", padx=10, pady=(5, 2))
-        heading = label(bar, "World" if compact else "Quests", size=10 if compact else 16, display=True)
-        heading.pack(side="left")
-        placement.bind(bar, heading)
+        self.heading = label(bar, "World" if compact else "Quests", size=10 if compact else 16, display=True)
+        self.heading.pack(side="left")
+        placement.bind(bar, self.heading)
         if not compact:
             ttk.Button(bar, text="\u00d7", width=2, style="Window.TButton",
                        command=on_close).pack(side="right")
@@ -741,7 +743,7 @@ class InGameQuestBrowser(tk.Frame):
         self.progress = label(self, size=9, color=skin.muted, anchor="w")
         self.progress.pack(fill="x", padx=12, pady=(0, 5))
         self.query = tk.StringVar(self)
-        self.search = SearchBox(self, self.query, placeholder="Quest name or #")
+        self.search = SearchBox(self, self.query, placeholder="Quest name or #", text_font=self.text_font)
         self.search.pack(fill="x", padx=9, pady=(0, 5))
         for widget in (self.search, self.search.hint, self.search.entry):
             widget.bind("<Button-1>", self.focus_search, add="+")
@@ -791,6 +793,23 @@ class InGameQuestBrowser(tk.Frame):
         attach_scrollbar(self.world_picker, self.world_list, row=0, column=1, padx=(3, 0))
         self.world_list.bind("<<ListboxSelect>>", self.choose_world)
         self.query.trace_add("write", lambda *_: self.refresh())
+        self.bind("<Configure>", self.adjust_text_size)
+
+    def adjust_text_size(self, event):
+        dpi = USER32.GetDpiForWindow(self.winfo_id()) or 96
+        size = overlay_text_size(event.width * 96 / dpi)
+        if size == self.text_size:
+            return
+        self.text_size = size
+        self.text_font.configure(size=size)
+        self.heading.configure(font=(skin.display_font, max(9, size - 2) if self.compact else size + 4, "bold"))
+        self.rows.title_font.configure(size=size)
+        self.rows.number_font.configure(size=max(9, size - 2))
+        self.rows.schedule_paint()
+        self.title.configure(font=(skin.display_font, size, "bold"))
+        detail_font = (skin.font, max(10, size - 1))
+        self.objectives.configure(font=detail_font)
+        self.world_list.configure(font=detail_font)
 
     def focus_search(self, _):
         handle = USER32.GetAncestor(self.winfo_toplevel().winfo_id(), 2)

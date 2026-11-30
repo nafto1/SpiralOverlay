@@ -631,16 +631,17 @@ class ModePicker(ttk.Button):
 
 
 class SearchBox(tk.Canvas):
-    def __init__(self, parent, query, *, placeholder="Search by name", paper=False):
+    def __init__(self, parent, query, *, placeholder="Search by name", paper=False, text_font=None):
         super().__init__(parent, height=42, width=1, bg=PAPER if paper else skin.panel, highlightthickness=0)
         self.fill = "#F9EDD0" if paper else skin.field
         self.muted = PAPER_MUTED if paper else skin.muted
         self.outline = PAPER_RULE if paper else skin.border
         self.query = query
-        self.entry = tk.Entry(self, textvariable=query, bg=self.fill, fg=PAPER_INK if paper else skin.text, font=(skin.font, 12),
+        text_font = text_font if text_font is not None else (skin.font, 12)
+        self.entry = tk.Entry(self, textvariable=query, bg=self.fill, fg=PAPER_INK if paper else skin.text, font=text_font,
                               insertbackground=skin.accent, relief="flat", bd=0, highlightthickness=0)
         self.window = self.create_window(40, 21, anchor="w", window=self.entry)
-        self.hint = tk.Label(self, text=placeholder, bg=self.fill, fg=self.muted, font=(skin.font, 12), bd=0)
+        self.hint = tk.Label(self, text=placeholder, bg=self.fill, fg=self.muted, font=text_font, bd=0)
         self.hint.bind("<Button-1>", lambda _: self.entry.focus_set())
         self.bind("<Button-1>", lambda _: self.entry.focus_set())
         self.bind("<Configure>", lambda _: self.draw())
@@ -1321,6 +1322,12 @@ class OverlaySettings(ttk.Frame):
         self.mode.set(defaults.navigation)
 
 
+def overlay_text_size(logical_width):
+    if logical_width < 335:
+        return 10
+    return 11 if logical_width < 410 else 12
+
+
 class InGameSearch:
     def __init__(self, root, on_query, on_select, on_return, on_close_card, on_hide, on_quests,
                  on_resize=None, saved_sizes=None):
@@ -1342,6 +1349,8 @@ class InGameSearch:
         self.resize_selection = None
         self.resize_job = None
         self.resize_render_job = None
+        self.text_font = tkfont.Font(self.window, family=skin.font, size=12)
+        self.text_size = 12
         self.minimized = False
         self.badge_press = None
         self.badge_dragged = False
@@ -1392,7 +1401,8 @@ class InGameSearch:
         self.close_button = ttk.Button(query_bar, text="Close card", padding=(8, 9), command=on_close_card,
                                        style="Sync.TButton")
         self.query = tk.StringVar(self.window)
-        self.search = SearchBox(query_bar, self.query, placeholder="Search by creature name")
+        self.search = SearchBox(query_bar, self.query, placeholder="Search by creature name",
+                                text_font=self.text_font)
         self.search.pack(side="left", fill="x", expand=True)
         shortcuts = self.shortcuts = ttk.Frame(self.frame, style="Panel.TFrame")
         shortcuts.pack(fill="x", pady=(6, 0))
@@ -1555,7 +1565,18 @@ class InGameSearch:
             self.show(*self.context)
 
     def layout_header(self, width, scale):
-        compact = width < round(390 * scale) or self.quests_open and skin.key == "graphite"
+        text_size = overlay_text_size(width / scale)
+        if text_size != self.text_size:
+            self.text_size = text_size
+            self.text_font.configure(size=text_size)
+            self.title_name.configure(font=(skin.display_font, text_size + 4, "bold"))
+            self.result_list.row_font.configure(size=text_size)
+            caption_size = max(9, text_size - 2)
+            self.result_list.meta_font.configure(size=caption_size)
+            self.results_caption.configure(font=(skin.font, caption_size))
+            self.result_list.draw()
+            self.dirty = True
+        compact = width < round(410 * scale) or self.quests_open and skin.key == "graphite"
         layout = compact, self.quests_open
         if layout == self.header_layout:
             return
@@ -1568,6 +1589,7 @@ class InGameSearch:
         else:
             self.return_button.configure(text="Back to game", width=0, padding=(7, 4))
             self.subtitle.pack(anchor="w")
+        self.search.hint.configure(text="Search by name" if compact else "Search by creature name")
         self.dirty = True
 
     def panel_size(self, client, scale, margin):
